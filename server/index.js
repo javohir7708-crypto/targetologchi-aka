@@ -15,7 +15,6 @@ import {
   queryAll,
   queryGet,
   queryRun,
-  seedStarterDemoForUser,
   setAppSetting,
   updateUserIntegration,
 } from './db.js';
@@ -44,6 +43,7 @@ import {
   sendUserTelegramReport,
   startTelegramBot,
   testTelegramConnection,
+  tgApi,
 } from './services/telegramBot.js';
 import { startReportScheduler, syncUserLiveCampaigns } from './services/monitor.js';
 import {
@@ -101,11 +101,40 @@ app.post('/api/auth/signup', async (req, res) => {
       [String(name).trim(), cleanEmail, String(phone).trim(), finalRole, hashPassword(password)]
     );
 
-    await seedStarterDemoForUser(userId);
-
     const user = await queryGet('SELECT id, name, email, phone, role, created_at FROM users WHERE id = ?', [
       userId,
     ]);
+
+    // Notify Admin(s) on Telegram if configured (non-blocking)
+    if (finalRole !== 'admin') {
+      (async () => {
+        try {
+          const appCfg = await getAppConfig();
+          if (!appCfg.telegramBotToken) return;
+          const admins = await queryAll(
+            "SELECT ui.telegram_chat_id FROM users u JOIN user_integrations ui ON ui.user_id = u.id WHERE u.role = 'admin' AND ui.telegram_chat_id != ''"
+          );
+          const msg =
+            `🆕 <b>Yangi foydalanuvchi ro‘yxatdan o‘tdi!</b>\n\n` +
+            `👤 <b>Ism:</b> ${user.name}\n` +
+            `📧 <b>Email:</b> ${user.email}\n` +
+            `📱 <b>Telefon:</b> ${user.phone || '—'}\n` +
+            `🕒 <b>Vaqt:</b> ${new Date().toLocaleString('uz-UZ', { timeZone: 'Asia/Tashkent' })}`;
+          for (const adm of admins) {
+            const ids = String(adm.telegram_chat_id).split(',').map((s) => s.trim()).filter(Boolean);
+            for (const cid of ids) {
+              await tgApi(appCfg.telegramBotToken, 'sendMessage', {
+                chat_id: cid,
+                text: msg,
+                parse_mode: 'HTML',
+              }).catch(() => {});
+            }
+          }
+        } catch {
+          // ignore notification failure
+        }
+      })();
+    }
 
     const token = setAuthCookie(res, user, req);
     res.status(201).json({ user, token });
@@ -125,6 +154,10 @@ app.post('/api/auth/login', async (req, res) => {
     if (!row || !verifyPassword(password, row.password_hash)) {
       return res.status(401).json({ error: 'Email yoki parol noto‘g‘ri' });
     }
+    await queryRun(
+      'UPDATE users SET login_count = COALESCE(login_count, 0) + 1, last_login_at = CURRENT_TIMESTAMP, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [row.id]
+    );
     const user = {
       id: row.id,
       name: row.name,
@@ -184,6 +217,39 @@ app.get('/api/oauth/google/callback', async (req, res) => {
   } catch (err) {
     res.redirect(`/app?tab=settings&oauth_error=${encodeURIComponent(err.message)}`);
   }
+});
+
+// ================= LEGAL & META DATA DELETION ENDPOINTS =================
+app.post('/api/public/data-deletion', async (req, res) => {
+  const { email } = req.body || {};
+  if (!email) {
+    return res.status(400).json({ error: 'Email kiritilishi shart' });
+  }
+  const cleanEmail = String(email).trim().toLowerCase();
+  const user = await queryGet('SELECT id FROM users WHERE email = ?', [cleanEmail]);
+  if (user) {
+    await queryRun('DELETE FROM campaigns WHERE user_id = ?', [user.id]);
+    await queryRun('DELETE FROM leads WHERE user_id = ?', [user.id]);
+    await queryRun('DELETE FROM report_logs WHERE user_id = ?', [user.id]);
+    await queryRun('DELETE FROM user_integrations WHERE user_id = ?', [user.id]);
+    await queryRun('DELETE FROM users WHERE id = ?', [user.id]);
+  }
+  const confirmationCode = `DEL-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  res.json({
+    ok: true,
+    confirmationCode,
+    message: 'Ma’lumotlaringizni o‘chirish so‘rovi bajarildi/qabul qilindi',
+  });
+});
+
+app.post('/api/oauth/meta/data-deletion', express.urlencoded({ extended: true }), async (req, res) => {
+  const confirmationCode = `META-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const baseUrl =
+    (await getAppConfig()).publicBaseUrl?.replace(/\/+$/, '') || 'https://targetologchi-aka.onrender.com';
+  res.json({
+    url: `${baseUrl}/data-deletion?code=${confirmationCode}`,
+    confirmation_code: confirmationCode,
+  });
 });
 
 // ================= USER-ISOLATED DASHBOARD & CAMPAIGNS =================
@@ -487,7 +553,54 @@ app.post('/api/settings/disconnect/google', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-// ================= ADMIN PLATFORM SETTINGS =================
+// ================= ADMIN PLATFORM SETTINGS & USERS =================
+app.get('/api/admin/users', requireAuth, async (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Faqat Admin uchun' });
+  }
+  const rows = await queryAll(`
+    SELECT
+      u.id,
+      u.name,
+      u.email,
+      u.phone,
+      u.role,
+      COALESCE(u.login_count, 1) as login_count,
+      u.last_login_at,
+      u.last_seen_at,
+      u.created_at,
+      ui.meta_access_token,
+      ui.meta_user_name,
+      ui.meta_ad_account_id,
+      ui.google_refresh_token,
+      ui.telegram_chat_id,
+      (SELECT COUNT(*) FROM campaigns c WHERE c.user_id = u.id) as campaigns_count
+    FROM users u
+    LEFT JOIN user_integrations ui ON ui.user_id = u.id
+    ORDER BY u.id DESC
+  `);
+
+  const users = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    email: r.email,
+    phone: r.phone,
+    role: r.role,
+    login_count: Number(r.login_count || 1),
+    last_login_at: r.last_login_at,
+    last_seen_at: r.last_seen_at,
+    created_at: r.created_at,
+    campaigns_count: Number(r.campaigns_count || 0),
+    meta_connected: Boolean(r.meta_access_token),
+    meta_user_name: r.meta_user_name || '',
+    meta_ad_account_id: r.meta_ad_account_id || '',
+    google_connected: Boolean(r.google_refresh_token),
+    telegram_connected: Boolean(r.telegram_chat_id),
+  }));
+
+  res.json({ users });
+});
+
 app.get('/api/admin/settings', requireAuth, async (req, res) => {
   if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Faqat Admin uchun' });

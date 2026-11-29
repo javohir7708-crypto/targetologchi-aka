@@ -28,7 +28,15 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { apiFetch } from '../lib/api';
 
-type Tab = 'overview' | 'launch' | 'campaigns' | 'leads' | 'settings';
+type Tab = 'overview' | 'launch' | 'campaigns' | 'leads' | 'settings' | 'users';
+
+function fmtDate(val: string | null | undefined) {
+  if (!val) return '—';
+  const normalized = val.includes('T') ? val : val.replace(' ', 'T') + 'Z';
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleString('uz-UZ', { timeZone: 'Asia/Tashkent' });
+}
 
 function fmt(n: number) {
   return Math.round(Number(n || 0)).toLocaleString('ru-RU');
@@ -46,6 +54,7 @@ export function DashboardPage() {
   });
   const [data, setData] = useState<any>(null);
   const [settings, setSettings] = useState<any>(null);
+  const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [showManualTokens, setShowManualTokens] = useState(false);
@@ -114,7 +123,10 @@ export function DashboardPage() {
       }));
 
       if (user?.role === 'admin') {
-        const adm = await apiFetch('/api/admin/settings').catch(() => null);
+        const [adm, usrList] = await Promise.all([
+          apiFetch('/api/admin/settings').catch(() => null),
+          apiFetch<{ users: any[] }>('/api/admin/users').catch(() => null),
+        ]);
         if (adm) {
           setAdminMeta(adm);
           setAdminForm((p) => ({
@@ -124,6 +136,9 @@ export function DashboardPage() {
             telegramReportCron: adm.telegramReportCron || '0 9,21 * * *',
             publicBaseUrl: adm.publicBaseUrl || window.location.origin,
           }));
+        }
+        if (usrList?.users) {
+          setAdminUsers(usrList.users);
         }
       }
     } catch (err: any) {
@@ -403,6 +418,11 @@ export function DashboardPage() {
           <button className={`dash-nav-btn ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
             <Settings size={18} /> Kabinetlarni ulash
           </button>
+          {user?.role === 'admin' && (
+            <button className={`dash-nav-btn ${tab === 'users' ? 'active' : ''}`} onClick={() => setTab('users')}>
+              <Shield size={18} /> Foydalanuvchilar ({adminUsers.length})
+            </button>
+          )}
         </div>
 
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
@@ -1273,6 +1293,115 @@ export function DashboardPage() {
                 </div>
               </form>
             )}
+          </div>
+        )}
+
+        {/* ADMIN USERS TRACKING TAB */}
+        {tab === 'users' && user?.role === 'admin' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <div className="ld-grid-4">
+              <div className="ld-card">
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 8 }}>Jami foydalanuvchilar</div>
+                <div style={{ fontSize: 24, fontWeight: 800 }}>{adminUsers.length} ta</div>
+              </div>
+              <div className="ld-card">
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 8 }}>Meta ulanganlar</div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: '#0a64e0' }}>
+                  {adminUsers.filter((u) => u.meta_connected).length} ta
+                </div>
+              </div>
+              <div className="ld-card">
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 8 }}>Telegram ulanganlar</div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: '#1fc2f2' }}>
+                  {adminUsers.filter((u) => u.telegram_connected).length} ta
+                </div>
+              </div>
+              <div className="ld-card">
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 8 }}>Jami kampaniyalar</div>
+                <div style={{ fontSize: 24, fontWeight: 800, color: '#10b981' }}>
+                  {adminUsers.reduce((s, u) => s + Number(u.campaigns_count || 0), 0)} ta
+                </div>
+              </div>
+            </div>
+
+            <div className="ld-card" style={{ overflowX: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                <h2 style={{ margin: 0, fontSize: 20 }}>Sayt foydalanuvchilari va tashriflar tarixi</h2>
+                <button type="button" className="ld-btn-ghost" onClick={loadAll}>
+                  <RefreshCw size={15} /> Yangilash
+                </button>
+              </div>
+
+              <table className="dash-table">
+                <thead>
+                  <tr>
+                    <th>Foydalanuvchi</th>
+                    <th>Aloqa</th>
+                    <th>Ro‘yxatdan o‘tgan</th>
+                    <th>Oxirgi tashrif</th>
+                    <th>Kirishlar</th>
+                    <th>Ulanishlar</th>
+                    <th>Kampaniya</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td>
+                        <div style={{ fontWeight: 700 }}>
+                          {u.name}{' '}
+                          {u.role === 'admin' && (
+                            <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
+                              [ADMIN]
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{u.role}</div>
+                      </td>
+                      <td>
+                        <div>{u.email}</div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{u.phone || '—'}</div>
+                      </td>
+                      <td style={{ fontSize: 12.5 }}>{fmtDate(u.created_at)}</td>
+                      <td style={{ fontSize: 12.5, fontWeight: 600 }}>{fmtDate(u.last_seen_at || u.last_login_at)}</td>
+                      <td style={{ fontFamily: 'var(--font-mono)' }}>{u.login_count}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              padding: '3px 8px',
+                              borderRadius: 999,
+                              background: u.meta_connected ? 'rgba(10,100,224,0.16)' : 'rgba(148,163,184,0.14)',
+                              color: u.meta_connected ? '#3d95ff' : 'var(--ink-muted)',
+                            }}
+                          >
+                            Meta {u.meta_connected ? '✓' : '—'}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              padding: '3px 8px',
+                              borderRadius: 999,
+                              background: u.telegram_connected ? 'rgba(31,194,242,0.16)' : 'rgba(148,163,184,0.14)',
+                              color: u.telegram_connected ? '#1fc2f2' : 'var(--ink-muted)',
+                            }}
+                          >
+                            TG {u.telegram_connected ? '✓' : '—'}
+                          </span>
+                        </div>
+                        {u.meta_user_name && (
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
+                            FB: {u.meta_user_name}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{u.campaigns_count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </main>

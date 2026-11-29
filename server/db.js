@@ -45,8 +45,15 @@ export async function initDb() {
         phone TEXT DEFAULT '',
         role TEXT DEFAULT 'user',
         password_hash TEXT NOT NULL,
+        login_count INTEGER NOT NULL DEFAULT 1,
+        last_login_at TIMESTAMPTZ DEFAULT NOW(),
+        last_seen_at TIMESTAMPTZ DEFAULT NOW(),
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
+
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ DEFAULT NOW();
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ DEFAULT NOW();
 
       CREATE TABLE IF NOT EXISTS app_settings (
         key TEXT PRIMARY KEY,
@@ -151,6 +158,9 @@ export async function initDb() {
       phone TEXT DEFAULT '',
       role TEXT DEFAULT 'user',
       password_hash TEXT NOT NULL,
+      login_count INTEGER NOT NULL DEFAULT 1,
+      last_login_at TEXT DEFAULT (datetime('now')),
+      last_seen_at TEXT DEFAULT (datetime('now')),
       created_at TEXT DEFAULT (datetime('now'))
     );
 
@@ -238,7 +248,22 @@ export async function initDb() {
     );
   `);
 
+  ensureSqliteMigrations();
   console.log('🗄️  SQLite (Lokal DB) ulandi.');
+}
+
+function ensureSqliteMigrations() {
+  if (isPostgres || !sqliteDb) return;
+  const cols = sqliteDb.prepare('PRAGMA table_info(users)').all();
+  if (!cols.some((c) => c.name === 'login_count')) {
+    sqliteDb.exec('ALTER TABLE users ADD COLUMN login_count INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!cols.some((c) => c.name === 'last_login_at')) {
+    sqliteDb.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT');
+  }
+  if (!cols.some((c) => c.name === 'last_seen_at')) {
+    sqliteDb.exec('ALTER TABLE users ADD COLUMN last_seen_at TEXT');
+  }
 }
 
 export async function queryAll(sql, params = []) {

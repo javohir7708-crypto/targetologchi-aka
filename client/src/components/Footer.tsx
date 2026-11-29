@@ -34,11 +34,14 @@ export function Footer() {
             </p>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, fontSize: 14, color: 'var(--ink-muted)' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, fontSize: 14, color: 'var(--ink-muted)' }}>
             <a href="/#how">{t.nav.how}</a>
             <a href="/#features">{t.nav.features}</a>
             <a href="/#platforms">{t.nav.platforms}</a>
             <a href="/#faq">{t.nav.faq}</a>
+            <Link to="/privacy">Maxfiylik siyosati</Link>
+            <Link to="/terms">Shartlar</Link>
+            <Link to="/data-deletion">Ma’lumotlarni o‘chirish</Link>
             <Link to="/app" style={{ color: 'var(--accent)', fontWeight: 700 }}>
               {t.nav.dashboard}
             </Link>

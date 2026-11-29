@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { queryGet } from './db.js';
+import { queryGet, queryRun } from './db.js';
 
 const TOKEN_SECRET = process.env.JWT_SECRET || 'targetologchi-aka-by-javokhir-local-secret';
 const COOKIE_NAME = 'tk_session';
@@ -77,6 +77,7 @@ export async function requireAuth(req, res, next) {
     if (!user) {
       return res.status(401).json({ error: 'Foydalanuvchi topilmadi' });
     }
+    queryRun('UPDATE users SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?', [user.id]).catch(() => {});
     req.user = user;
     next();
   } catch (err) {
