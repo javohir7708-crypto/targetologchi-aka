@@ -1,0 +1,16 @@
+{
+  "name": "targetologchi-aka",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Targetologchi Aka by JAVOKHIR — Meta Ads, Google Ads automation & Telegram reporting platform",
+  "scripts": {
+    "install:all": "npm install --include=dev && npm --prefix server install && npm --prefix client install --include=dev",
+    "render:build": "npm run install:all && npm --prefix client run build",
+    "dev": "concurrently -k -n SERVER,CLIENT -c blue,cyan \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
